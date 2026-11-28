@@ -1,131 +1,130 @@
-# AutoCompress для Discord (Vencord)
+# AutoCompress for Discord (Vencord)
 
-Плагин для Discord, который сжимает видео прямо перед прикреплением, если файл
-не проходит в лимит загрузки Discord. Пока идёт сжатие, показывается окно с
-процентами: например, «37% осталось». Когда доходит до **100%**, готовый MP4
-автоматически прикрепляется к сообщению — остаётся нажать Enter.
+A Discord plugin that compresses a video right before attaching it if the file
+does not fit Discord's upload limit. While compression runs, a progress window
+shows how much is left, e.g. "37% left". At **100%**, the finished MP4 is
+attached to the message automatically — just press Enter.
 
-Сделано по той же схеме, что и DiscordBigPicker: `Install.bat` → `install.ps1`
-→ сборка Vencord → плагин в `src/userplugins` → патч Discord.
-
----
-
-## Что нужно
-
-- Windows 10 или 11
-- Обычное **десктопное приложение Discord** (не браузер)
-- Интернет
-- Около 5 минут и ~200 МБ на скачивание FFmpeg
-
-Node.js и Git установщик поставит сам, если их нет.
+Built with the same architecture as DiscordBigPicker: `Install.bat` →
+`install.ps1` → Vencord build → plugin in `src/userplugins` → Discord patch.
 
 ---
 
-## Установка
+## Requirements
 
-**1.** Распакуй папку `DiscordAutoCompression` в любое место (например, на рабочий стол).
+- Windows 10 or 11
+- The regular **Discord desktop app** (not the browser)
+- Internet connection
+- About 5 minutes and ~200 MB for the FFmpeg download
 
-**2.** Запусти **`Install.bat`**.
-
-Установщик:
-
-- проверит и при необходимости поставит Node.js 22+ и Git;
-- скачает и соберёт Vencord;
-- положит плагин `AutoCompress` в Vencord;
-- скачает FFmpeg в `%LOCALAPPDATA%\Vencord\bin`;
-- закроет Discord, пропатчит его и запустит снова.
-
-Если Windows покажет синее окно «Windows protected your PC» —
-нажми **More info** → **Run anyway**.
-
-После установки открой Discord → **Настройки → Vencord → Plugins → AutoCompress**
-и убедись, что плагин включён (он включён по умолчанию).
+The installer will install Node.js and Git automatically if they are missing.
 
 ---
 
-## Как пользоваться
+## Installation
 
-1. Выбери видео через кнопку «+» или просто перетащи файл в чат.
-2. Если видео **больше лимита Discord**, появится окно:
+**1.** Extract the `DiscordAutoCompression` folder anywhere (for example, to your Desktop).
+
+**2.** Run **`Install.bat`**.
+
+The installer will:
+
+- check for and, if needed, install Node.js 22+ and Git;
+- download and build Vencord;
+- add the `AutoCompress` plugin to Vencord;
+- download FFmpeg to `%LOCALAPPDATA%\Vencord\bin`;
+- close Discord, patch it and start it again.
+
+If Windows shows the blue "Windows protected your PC" window —
+click **More info** → **Run anyway**.
+
+After installation, open Discord → **Settings → Vencord → Plugins → AutoCompress**
+and make sure the plugin is enabled (it is enabled by default).
+
+---
+
+## Usage
+
+1. Pick a video with the "+" button or simply drag and drop a file into the chat.
+2. If the video is **larger than Discord's limit**, a window appears:
 
    ```
-   Сжатие видео                         Видео 1 из 1
+   Compressing video                    Video 1 of 1
    my_clip.mp4
-   184.2 МБ → 24.0 МБ (лимит Discord)
+   184.2 MB → 24.0 MB (Discord limit)
    [██████████░░░░░░░░░░]  52%
-   осталось 48% · Сжатие…
+   48% left · Compressing…
    ```
 
-3. Дождись **100%**. Окно покажет «Прикрепление файла…», после чего сжатый
-   `my_clip.mp4` появится в поле ввода как обычное вложение.
-4. Нажми Enter, чтобы отправить.
+3. Wait for **100%**. The window will show "Attaching file…", and the compressed
+   `my_clip.mp4` appears in the message box as a regular attachment.
+4. Press Enter to send.
 
-Если видео уже помещается в лимит, ничего не происходит — файл прикрепляется
-как обычно, без сжатия.
+If the video already fits the limit, nothing happens — it is attached as usual,
+without compression.
 
-Если сжатие не удалось, окно покажет ошибку и две кнопки:
-**«Прикрепить оригинал»** (на случай, если хочешь отправить исходник) и
-**«Закрыть»**.
+If compression fails, the window shows the error and two buttons:
+**Attach original** (in case you want to send the source file) and **Close**.
 
-Отменить сжатие можно кнопкой **«Отмена»** или клавишей **Esc**.
+You can cancel compression with the **Cancel** button or the **Esc** key.
 
 ---
 
-## Настройки
+## Settings
 
-**Discord → Настройки → Vencord → Plugins → AutoCompress**
+**Discord → Settings → Vencord → Plugins → AutoCompress**
 
-| Настройка | По умолчанию | Что делает |
+| Setting | Default | What it does |
 |---|---|---|
-| `fallbackLimitMB` | 10 | Лимит, если Discord не отдал свой (МБ) |
-| `maxResolution` | 1080p | Максимальное разрешение результата |
-| `maxFps` | 60 | Максимальный FPS результата |
-| `audioBitrate` | 96 kbps | Битрейт звука |
-| `maxInputMB` | 1024 | Не пытаться сжимать файлы больше этого размера |
-| `addSuffix` | выкл. | Добавлять `-compressed` к имени файла |
-| `showSuccessToast` | вкл. | Показывать уведомление после сжатия |
+| `fallbackLimitMB` | 10 | Limit to use if Discord does not report its own (MB) |
+| `maxResolution` | 1080p | Maximum resolution of the result |
+| `maxFps` | 60 | Maximum FPS of the result |
+| `audioBitrate` | 96 kbps | Audio bitrate |
+| `maxInputMB` | 1024 | Do not try to compress files larger than this |
+| `addSuffix` | off | Add `-compressed` to the file name |
+| `showSuccessToast` | on | Show a notification after compression |
 
-Лимит Discord определяется автоматически: учитывается лимит пользователя,
-канала и сервера (бусты). Если модуль лимитов в Discord поменяется, используется
-`fallbackLimitMB`.
-
----
-
-## Как это работает
-
-- Плагин перехватывает выбор файла, drag & drop и вставку из буфера.
-- Если видео больше лимита, событие задерживается, а файл уходит в нативный
-  helper Vencord.
-- Нативная часть (Electron main process) запускает **FFmpeg**:
-  - анализирует длительность, разрешение, FPS и наличие звука;
-  - считает битрейт под целевой размер (лимит минус 4% запаса);
-  - кодирует H.264 + AAC в MP4 с `+faststart`;
-  - если результат всё ещё больше лимита, автоматически снижает битрейт и
-    разрешение и пробует ещё раз (до 3 попыток).
-- Файл передаётся в нативную часть и обратно кусками по 8 МБ, поэтому большие
-  видео не требуют одного огромного IPC-сообщения.
-- Готовый `File` подставляется обратно в стандартный input Discord, и Discord
-  сам создаёт обычное вложение — с превью, спойлером и отправкой.
-- Прогресс читается из `ffmpeg -progress` и показывается в окне.
-
-Исходный файл не изменяется и никуда не загружается.
+Discord's limit is detected automatically: the user, channel and server (boost)
+limits are taken into account. If Discord's limit module changes, `fallbackLimitMB`
+is used.
 
 ---
 
-## Структура проекта
+## How it works
+
+- The plugin intercepts file selection, drag & drop, and clipboard paste.
+- If a video is over the limit, the event is held and the file is sent to
+  Vencord's native helper.
+- The native part (Electron main process) runs **FFmpeg**:
+  - analyzes duration, resolution, FPS and audio presence;
+  - calculates the bitrate for the target size (limit minus a 4% margin);
+  - encodes H.264 + AAC into MP4 with `+faststart`;
+  - if the result is still too large, it lowers the bitrate and resolution and
+    tries again (up to 3 attempts).
+- The file is streamed to and from the native part in 8 MB chunks, so large
+  videos do not require one huge IPC message.
+- The finished `File` is put back into Discord's standard input, and Discord
+  creates a regular attachment — with preview, spoiler and sending.
+- Progress is read from `ffmpeg -progress` and shown in the window.
+
+The source file is not modified or uploaded anywhere.
+
+---
+
+## Project structure
 
 ```
 DiscordAutoCompression/
-  Install.bat                 — запуск установки
-  install.ps1                 — установка Vencord, FFmpeg и плагина
+  Install.bat                 — starts the installation
+  install.ps1                 — installs Vencord, FFmpeg and the plugin
   README.md
   LICENSE
   plugins/
-    autoCompression.ts        — renderer: перехват файлов, окно прогресса
-    autoCompression.native.ts — main: FFmpeg, временные файлы, прогресс
+    autoCompression.ts        — renderer: file interception, progress window
+    autoCompression.native.ts — main: FFmpeg, temp files, progress
 ```
 
-После установки файлы лежат здесь:
+After installation, the files are located here:
 
 ```
 %LOCALAPPDATA%\Vencord\src\userplugins\autoCompression.desktop\
@@ -135,48 +134,48 @@ DiscordAutoCompression/
 
 ---
 
-## Если что-то не работает
+## Troubleshooting
 
-**Окно пишет «FFmpeg was not found»**
-→ Запусти `Install.bat` ещё раз. FFmpeg должен лежать в
+**The window says "FFmpeg was not found"**
+→ Run `Install.bat` again. FFmpeg should be at
 `%LOCALAPPDATA%\Vencord\bin\ffmpeg.exe`.
 
-**После обновления Discord плагин пропал**
-→ Запусти `Install.bat` ещё раз (это занимает меньше минуты).
+**The plugin disappeared after a Discord update**
+→ Run `Install.bat` again (it takes less than a minute).
 
-**Видео сжимается слишком долго**
-→ Это нормально для длинных или 4K-видео: кодирование идёт на CPU. Можно
-уменьшить `maxResolution` до 720p и `maxFps` до 30 в настройках.
+**Compression takes too long**
+→ This is normal for long or 4K videos: encoding runs on the CPU. You can lower
+`maxResolution` to 720p and `maxFps` to 30 in the settings.
 
-**Окно не появляется, файл просто прикрепляется**
-→ Видео уже помещается в лимит Discord. Плагин сжимает только то, что не
-проходит.
+**The window does not appear, the file is attached immediately**
+→ The video already fits Discord's limit. The plugin only compresses files that
+do not fit.
 
-**Ошибка «Could not read the video»**
-→ Формат не поддерживается FFmpeg или файл повреждён. Попробуй MP4 (H.264)
-или перекодируй файл вручную.
+**"Could not read the video" error**
+→ The format is not supported by FFmpeg or the file is corrupted. Try an MP4
+(H.264) or transcode the file manually.
 
-**Красный текст и «Press Enter to close»**
-→ Проверь интернет и запусти `Install.bat` снова. Если не помогает — пришли
-текст ошибки.
-
----
-
-## Важно
-
-- Не удаляй и не перемещай папку `C:\Users\ИМЯ\AppData\Local\Vencord` —
-  Discord загружает мод оттуда.
-- Папку `plugins` держи рядом с `Install.bat`: установщик берёт исходники
-  плагина оттуда.
-- Это неофициальный мод. Discord обычно не банит за Vencord, но используешь
-  его на свой риск.
-- Плагин только для десктопного Discord: сжатие делает FFmpeg через нативную
-  часть Vencord. В браузере (Vencord Web) он не работает.
+**Red text and "Press Enter to close"**
+→ Check your internet connection and run `Install.bat` again. If that does not
+help, send the error text.
 
 ---
 
-## Удаление
+## Important
 
-1. Discord → Настройки → **Vencord** → **Uninstall** (или запусти
-   `VencordInstaller.exe` и нажми Uninstall).
-2. Можно удалить папку `C:\Users\ИМЯ\AppData\Local\Vencord`.
+- Do not delete or move the folder `C:\Users\YOUR_NAME\AppData\Local\Vencord` —
+  Discord loads the mod from it.
+- Keep the `plugins` folder next to `Install.bat`: the installer takes the plugin
+  sources from it.
+- This is an unofficial mod. Discord usually does not ban for Vencord, but use it
+  at your own risk.
+- Desktop-only: compression is done by FFmpeg through Vencord's native part. It
+  does not work in the browser (Vencord Web).
+
+---
+
+## Uninstall
+
+1. Discord → Settings → **Vencord** → **Uninstall** (or run `VencordInstaller.exe`
+   and click Uninstall).
+2. You can delete the folder `C:\Users\YOUR_NAME\AppData\Local\Vencord`.
