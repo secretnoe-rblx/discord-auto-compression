@@ -1,3 +1,5 @@
+# 100% VIBECODED!!!
+
 # AutoCompress for Discord (Vencord)
 
 A Discord plugin that compresses a video right before attaching it if the file
