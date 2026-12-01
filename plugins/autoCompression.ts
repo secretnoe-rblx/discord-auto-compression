@@ -184,6 +184,18 @@ interface StartResult {
     durationSec?: number;
 }
 
+/** Discord's CloudUploadPlatform.WEB */
+const UPLOAD_PLATFORM_WEB = 1;
+
+interface UploadItem {
+    platform: number;
+    file: File;
+}
+
+function toUploadItems(files: File[]): UploadItem[] {
+    return files.map(file => ({ platform: UPLOAD_PLATFORM_WEB, file }));
+}
+
 interface JobProgress {
     percent: number;
     stage: "preparing" | "probing" | "encoding" | "verifying" | "done" | "error";
@@ -384,8 +396,8 @@ function getUploadActions() {
  * creator. Unlike synthetic DOM events, this does not depend on the file
  * input still being mounted when compression finishes.
  */
-function addFilesToDraft(files: File[], channelId?: string) {
-    debug(`addFilesToDraft: channel=${channelId}, draft=${CHANNEL_MESSAGE_DRAFT}, files=${files.map(file => `${file.name}:${file.size}:${file.type}`).join("|")}`);
+function addFilesToDraft(files: UploadItem[], channelId?: string) {
+    debug(`addFilesToDraft: channel=${channelId}, draft=${CHANNEL_MESSAGE_DRAFT}, files=${files.map(item => `${item.file.name}:${item.file.size}:${item.file.type}`).join("|")}`);
     if (!channelId) return false;
 
     try {
@@ -927,7 +939,7 @@ async function compressOne(file: File, limit: number, index: number, total: numb
     }
 }
 
-function fallbackDispatch(files: File[], channelId?: string) {
+function fallbackDispatch(files: UploadItem[], channelId?: string) {
     if (!channelId) return;
 
     try {
@@ -935,8 +947,6 @@ function fallbackDispatch(files: File[], channelId?: string) {
             type: "UPLOAD_ATTACHMENT_ADD_FILES",
             channelId,
             files,
-            uploads: [],
-            items: [],
             draftType: CHANNEL_MESSAGE_DRAFT
         });
     } catch (error) {
@@ -944,7 +954,7 @@ function fallbackDispatch(files: File[], channelId?: string) {
     }
 }
 
-function verifyInjection(channelId: string | undefined, before: number, files: File[]) {
+function verifyInjection(channelId: string | undefined, before: number, items: UploadItem[]) {
     if (!channelId || before < 0) return;
 
     setTimeout(() => {
@@ -954,7 +964,7 @@ function verifyInjection(channelId: string | undefined, before: number, files: F
             if (after < 0 || after > before) return;
 
             logger.warn("The synthetic attach event did not add an upload, using the Flux fallback");
-            fallbackDispatch(files, channelId);
+            fallbackDispatch(items, channelId);
 
             setTimeout(() => {
                 const finalCount = getUploadCount(channelId);
@@ -979,7 +989,8 @@ function attachFilesToMessage(
     before: number,
     inject: (files: File[]) => void
 ) {
-    const addedDirectly = addFilesToDraft(files, channelId);
+    const items = toUploadItems(files);
+    const addedDirectly = addFilesToDraft(items, channelId);
     let after = getUploadCount(channelId);
     debug(`attach: channel=${channelId}, before=${before}, after=${after}, direct=${addedDirectly}`);
     debugUploads(channelId);
@@ -989,7 +1000,7 @@ function attachFilesToMessage(
 
     // The action creator lookup can fail or return an unexpected module.
     // Dispatching the store event directly is the next independent path.
-    fallbackDispatch(files, channelId);
+    fallbackDispatch(items, channelId);
     after = getUploadCount(channelId);
     debug(`attach: after raw dispatch, after=${after}`);
     debugUploads(channelId);
@@ -997,7 +1008,7 @@ function attachFilesToMessage(
 
     debug("attach: falling back to the DOM event");
     inject(files);
-    verifyInjection(channelId, before, files);
+    verifyInjection(channelId, before, items);
 }
 
 async function runCompression(
@@ -1095,7 +1106,7 @@ function makeInputInjector(input: HTMLInputElement, channelId?: string) {
             : document.querySelector<HTMLInputElement>('input[type="file"][multiple]');
 
         if (!target) {
-            fallbackDispatch(files, channelId);
+            fallbackDispatch(toUploadItems(files), channelId);
             return;
         }
 
@@ -1108,7 +1119,7 @@ function makeInputInjector(input: HTMLInputElement, channelId?: string) {
             target.dispatchEvent(new Event("change", { bubbles: true }));
         } catch (error) {
             logger.error("Could not put the compressed file into the file input", error);
-            fallbackDispatch(files, channelId);
+            fallbackDispatch(toUploadItems(files), channelId);
         } finally {
             setTimeout(() => { injecting = false; }, 0);
         }
@@ -1136,7 +1147,7 @@ function makeDropInjector(target: Element | null, x: number, y: number, channelI
             }));
         } catch (error) {
             logger.error("Could not dispatch the drop event", error);
-            fallbackDispatch(files, channelId);
+            fallbackDispatch(toUploadItems(files), channelId);
         } finally {
             setTimeout(() => { injecting = false; }, 0);
         }
@@ -1171,7 +1182,7 @@ function makePasteInjector(target: Element | null, text: string, channelId?: str
             }));
         } catch (error) {
             logger.error("Could not dispatch the paste event", error);
-            fallbackDispatch(files, channelId);
+            fallbackDispatch(toUploadItems(files), channelId);
         } finally {
             setTimeout(() => { injecting = false; }, 0);
         }
