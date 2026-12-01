@@ -751,3 +751,11 @@ export async function getStatus(_: IpcMainInvokeEvent) {
 
     return { ffmpeg, ffprobe, version };
 }
+
+/** Small diagnostic log for attach failures. */
+export async function debugLog(_: IpcMainInvokeEvent, message: string) {
+    try {
+        const line = `${new Date().toISOString()} ${String(message).slice(0, 4000)}\n`;
+        await appendFile(join(DATA_DIR, "autoCompression-debug.log"), line);
+    } catch { }
+}

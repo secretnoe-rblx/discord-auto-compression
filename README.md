@@ -79,7 +79,7 @@ You can cancel compression with the **Cancel** button or the **Esc** key.
 | Setting | Default | What it does |
 |---|---|---|
 | `fallbackLimitMB` | 20 | Limit to use if Discord does not report its own (MB) |
-| `limitOverrideMB` | 20 | Upload limit in MB (0 = detect automatically; use 0 with Nitro/boosts) |
+| `limitOverrideMB` | 0 | Force a specific limit (0 = auto; Discord's base is 20 MB) |
 | `maxResolution` | 1080p | Maximum resolution of the result |
 | `maxFps` | 60 | Maximum FPS of the result |
 | `audioBitrate` | 96 kbps | Audio bitrate |
@@ -87,11 +87,10 @@ You can cancel compression with the **Cancel** button or the **Esc** key.
 | `addSuffix` | off | Add `-compressed` to the file name |
 | `showSuccessToast` | on | Show a notification after compression |
 
-Discord's new free upload limit is 20 MB. The plugin uses 20 MB by default.
-Set `limitOverrideMB` to 0 to detect the limit automatically (useful with
-Nitro or boosted servers, where the limit is higher), or set it to a specific
-number if needed. The user, channel and server (boost) limits are taken into
-account when auto-detection is enabled.
+Discord's new free upload limit is 20 MB. The plugin applies Discord's own
+formula: the limit is at least 20 MB, and Nitro/boosted-server limits are used
+when they are higher. `limitOverrideMB` is 0 by default (auto-detect); set it
+only if you need to force a specific limit.
 
 ---
 
@@ -160,8 +159,8 @@ After installation, the files are located here:
 do not fit.
 
 **A video under 20 MB is still compressed**
-→ Check `limitOverrideMB` in the AutoCompress settings. It is 20 MB by default;
-set it to 0 to use auto-detection.
+→ Check `limitOverrideMB` in the AutoCompress settings. It is 0 (auto) by
+default; Discord's base limit of 20 MB is applied automatically.
 
 **"Could not read the video" error**
 → The format is not supported by FFmpeg or the file is corrupted. Try an MP4

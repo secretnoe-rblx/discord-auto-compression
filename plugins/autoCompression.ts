@@ -10,7 +10,6 @@ import definePlugin, { OptionType } from "@utils/types";
 import { findByProps, findByPropsLazy } from "@webpack";
 import {
     ChannelStore,
-    DraftType,
     FluxDispatcher,
     GuildStore,
     SelectedChannelStore,
@@ -24,6 +23,9 @@ const STYLE_ID = "autocompress-style";
 const MB = 1024 * 1024;
 const CHUNK_BYTES = 8 * MB;
 
+/** Discord's DraftType.ChannelMessage. Hard-coded so it never depends on a lazy webpack proxy. */
+const CHANNEL_MESSAGE_DRAFT = 0;
+
 const settings = definePluginSettings({
     fallbackLimitMB: {
         type: OptionType.NUMBER,
@@ -34,8 +36,8 @@ const settings = definePluginSettings({
     },
     limitOverrideMB: {
         type: OptionType.NUMBER,
-        description: "Upload limit in MB. 20 = Discord's new free limit; 0 = detect automatically (Nitro/boosted servers)",
-        default: 20,
+        description: "Force a specific upload limit in MB (0 = detect automatically; Discord's base limit is 20 MB)",
+        default: 0,
         min: 0,
         max: 1024
     },
@@ -113,6 +115,7 @@ interface Strings {
     failed: string;
     writeFailed: string;
     busy: string;
+    attachFailed: string;
 }
 
 const T: Strings = RU ? {
@@ -138,7 +141,8 @@ const T: Strings = RU ? {
     channelChanged: "Канал изменился во время сжатия. Прикрепление отменено.",
     failed: "Не удалось сжать видео.",
     writeFailed: "Не удалось сохранить выбранный файл во временную папку.",
-    busy: "Дождитесь завершения текущего сжатия."
+    busy: "Дождитесь завершения текущего сжатия.",
+    attachFailed: "Не удалось прикрепить сжатый файл. Попробуй прикрепить видео ещё раз."
 } : {
     title: "Compressing video",
     preparing: "Preparing…",
@@ -162,7 +166,8 @@ const T: Strings = RU ? {
     channelChanged: "The channel changed during compression. Attaching was cancelled.",
     failed: "Could not compress the video.",
     writeFailed: "Could not save the selected file to the temp folder.",
-    busy: "Wait for the current compression to finish."
+    busy: "Wait for the current compression to finish.",
+    attachFailed: "Could not attach the compressed file. Try attaching the video again."
 };
 
 interface CompressionOptions {
@@ -196,9 +201,16 @@ interface NativeHelpers {
     cancelJob(jobId: string): Promise<void>;
     cleanupJob(jobId: string): Promise<void>;
     getStatus(): Promise<{ ffmpeg: string | null; ffprobe: string | null; version?: string; }>;
+    debugLog(message: string): Promise<void>;
 }
 
 const Native = VencordNative.pluginHelpers.AutoCompress as unknown as NativeHelpers;
+
+function debug(message: string) {
+    try {
+        Native.debugLog(message).catch(() => { });
+    } catch { }
+}
 
 const VIDEO_EXTENSIONS = new Set([
     ".mp4", ".m4v", ".mov", ".webm", ".mkv", ".avi", ".wmv", ".flv",
@@ -305,7 +317,7 @@ function detectLimit(channelId?: string) {
             }
         }
 
-        return values.length ? Math.max(...values) : fallback;
+        return Math.max(20 * MB, values.length ? Math.max(...values) : fallback);
     } catch (error) {
         logger.warn("Could not detect the upload limit", error);
         return fallback;
@@ -327,10 +339,28 @@ function getUploadCount(channelId?: string) {
     if (!channelId) return -1;
 
     try {
-        return UploadAttachmentStore.getUploadCount(channelId, DraftType.ChannelMessage);
+        return UploadAttachmentStore.getUploadCount(channelId, CHANNEL_MESSAGE_DRAFT);
     } catch {
         return -1;
     }
+}
+
+function debugUploads(channelId?: string) {
+    if (!channelId) return;
+
+    try {
+        const uploads = UploadAttachmentStore.getUploads(channelId, CHANNEL_MESSAGE_DRAFT);
+        debug(`uploads(${channelId}): ${uploads.map(upload => `${upload.filename}:${upload.status}:${upload.currentSize}`).join("|")}`);
+    } catch (error) {
+        debug(`uploads(${channelId}) error: ${error}`);
+    }
+}
+
+function debugUploadsLater(channelId?: string) {
+    if (!channelId) return;
+
+    setTimeout(() => debugUploads(channelId), 1000);
+    setTimeout(() => debugUploads(channelId), 5000);
 }
 
 let uploadActions: any = null;
@@ -340,7 +370,9 @@ function getUploadActions() {
 
     try {
         uploadActions = findByProps("addFiles", "popFirstFile");
+        debug(`uploadActions found: ${!!uploadActions}, keys=${uploadActions ? Object.keys(uploadActions).join(",") : "-"}`);
     } catch (error) {
+        debug(`uploadActions lookup failed: ${error}`);
         logger.warn("Could not find Discord's upload action creators, using the DOM fallback", error);
     }
 
@@ -353,20 +385,26 @@ function getUploadActions() {
  * input still being mounted when compression finishes.
  */
 function addFilesToDraft(files: File[], channelId?: string) {
+    debug(`addFilesToDraft: channel=${channelId}, draft=${CHANNEL_MESSAGE_DRAFT}, files=${files.map(file => `${file.name}:${file.size}:${file.type}`).join("|")}`);
     if (!channelId) return false;
 
     try {
         const actions = getUploadActions();
-        if (!actions?.addFiles) return false;
+        if (!actions?.addFiles) {
+            debug("addFilesToDraft: action creator missing");
+            return false;
+        }
 
         actions.addFiles({
             files,
             channelId,
-            draftType: DraftType.ChannelMessage
+            draftType: CHANNEL_MESSAGE_DRAFT
         });
 
+        debug(`addFilesToDraft: dispatched, count=${getUploadCount(channelId)}`);
         return true;
     } catch (error) {
+        debug(`addFilesToDraft error: ${error}`);
         logger.error("Could not add the compressed file to the message draft", error);
         return false;
     }
@@ -899,7 +937,7 @@ function fallbackDispatch(files: File[], channelId?: string) {
             files,
             uploads: [],
             items: [],
-            draftType: DraftType.ChannelMessage
+            draftType: CHANNEL_MESSAGE_DRAFT
         });
     } catch (error) {
         logger.error("Fallback upload dispatch failed", error);
@@ -912,10 +950,19 @@ function verifyInjection(channelId: string | undefined, before: number, files: F
     setTimeout(() => {
         try {
             const after = getUploadCount(channelId);
+            debug(`attach verify: channel=${channelId}, before=${before}, after=${after}`);
             if (after < 0 || after > before) return;
 
             logger.warn("The synthetic attach event did not add an upload, using the Flux fallback");
             fallbackDispatch(files, channelId);
+
+            setTimeout(() => {
+                const finalCount = getUploadCount(channelId);
+                debug(`attach fallback verify: channel=${channelId}, before=${before}, after=${finalCount}`);
+                if (finalCount <= before) {
+                    showToast({ text: T.attachFailed, variant: "critical" });
+                }
+            }, 400);
         } catch (error) {
             logger.warn("Could not verify the attach event", error);
         }
@@ -933,8 +980,22 @@ function attachFilesToMessage(
     inject: (files: File[]) => void
 ) {
     const addedDirectly = addFilesToDraft(files, channelId);
-    if (addedDirectly && (before < 0 || getUploadCount(channelId) > before)) return;
+    let after = getUploadCount(channelId);
+    debug(`attach: channel=${channelId}, before=${before}, after=${after}, direct=${addedDirectly}`);
+    debugUploads(channelId);
+    debugUploadsLater(channelId);
 
+    if (addedDirectly && (before < 0 || after > before)) return;
+
+    // The action creator lookup can fail or return an unexpected module.
+    // Dispatching the store event directly is the next independent path.
+    fallbackDispatch(files, channelId);
+    after = getUploadCount(channelId);
+    debug(`attach: after raw dispatch, after=${after}`);
+    debugUploads(channelId);
+    if (before < 0 || after > before) return;
+
+    debug("attach: falling back to the DOM event");
     inject(files);
     verifyInjection(channelId, before, files);
 }
@@ -955,6 +1016,7 @@ async function runCompression(
     cancelRequested = false;
     const before = getUploadCount(channelId);
     const targets = files.filter(file => isVideoFile(file) && file.size > limit);
+    debug(`runCompression: channel=${channelId}, limit=${limit}, files=${files.map(file => `${file.name}:${file.size}`).join("|")}, before=${before}`);
     let savedFrom = 0;
     let savedTo = 0;
 
@@ -986,7 +1048,8 @@ async function runCompression(
 
         hideOverlayBeforeAttach();
 
-        attachFilesToMessage(output, channelId, before, inject);
+        const targetChannelId = SelectedChannelStore.getChannelId() ?? channelId;
+        attachFilesToMessage(output, targetChannelId, before, inject);
         resetInput?.();
 
         if (settings.store.showSuccessToast && savedFrom > 0) {
@@ -1009,7 +1072,8 @@ async function runCompression(
         const action = await showErrorOverlay(error);
 
         if (action === "attach") {
-            attachFilesToMessage(files, channelId, before, inject);
+            const targetChannelId = SelectedChannelStore.getChannelId() ?? channelId;
+            attachFilesToMessage(files, targetChannelId, before, inject);
         }
 
         resetInput?.();
@@ -1132,6 +1196,8 @@ function onFileChange(event: Event) {
     const limit = getLimitBytes(channelId);
 
     if (!files.some(file => isVideoFile(file) && file.size > limit)) return;
+
+    debug(`fileChange: channel=${channelId}, limit=${limit}, files=${files.map(file => `${file.name}:${file.size}`).join("|")}`);
 
     event.preventDefault();
     event.stopPropagation();
