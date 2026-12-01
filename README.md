@@ -78,7 +78,8 @@ You can cancel compression with the **Cancel** button or the **Esc** key.
 
 | Setting | Default | What it does |
 |---|---|---|
-| `fallbackLimitMB` | 10 | Limit to use if Discord does not report its own (MB) |
+| `fallbackLimitMB` | 20 | Limit to use if Discord does not report its own (MB) |
+| `limitOverrideMB` | 20 | Upload limit in MB (0 = detect automatically; use 0 with Nitro/boosts) |
 | `maxResolution` | 1080p | Maximum resolution of the result |
 | `maxFps` | 60 | Maximum FPS of the result |
 | `audioBitrate` | 96 kbps | Audio bitrate |
@@ -86,9 +87,11 @@ You can cancel compression with the **Cancel** button or the **Esc** key.
 | `addSuffix` | off | Add `-compressed` to the file name |
 | `showSuccessToast` | on | Show a notification after compression |
 
-Discord's limit is detected automatically: the user, channel and server (boost)
-limits are taken into account. If Discord's limit module changes, `fallbackLimitMB`
-is used.
+Discord's new free upload limit is 20 MB. The plugin uses 20 MB by default.
+Set `limitOverrideMB` to 0 to detect the limit automatically (useful with
+Nitro or boosted servers, where the limit is higher), or set it to a specific
+number if needed. The user, channel and server (boost) limits are taken into
+account when auto-detection is enabled.
 
 ---
 
@@ -105,8 +108,11 @@ is used.
     tries again (up to 3 attempts).
 - The file is streamed to and from the native part in 8 MB chunks, so large
   videos do not require one huge IPC message.
-- The finished `File` is put back into Discord's standard input, and Discord
-  creates a regular attachment — with preview, spoiler and sending.
+- The finished `File` is added to the message draft through Discord's own
+  `addFiles` upload action, so it does not depend on the file input still being
+  mounted. If that API is unavailable, the plugin falls back to the standard
+  input/drop/paste event.
+- Discord creates a regular attachment — with preview, spoiler and sending.
 - Progress is read from `ffmpeg -progress` and shown in the window.
 
 The source file is not modified or uploaded anywhere.
@@ -152,6 +158,10 @@ After installation, the files are located here:
 **The window does not appear, the file is attached immediately**
 → The video already fits Discord's limit. The plugin only compresses files that
 do not fit.
+
+**A video under 20 MB is still compressed**
+→ Check `limitOverrideMB` in the AutoCompress settings. It is 20 MB by default;
+set it to 0 to use auto-detection.
 
 **"Could not read the video" error**
 → The format is not supported by FFmpeg or the file is corrupted. Try an MP4

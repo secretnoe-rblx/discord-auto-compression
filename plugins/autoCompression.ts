@@ -7,7 +7,7 @@
 import { definePluginSettings } from "@api/Settings";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
-import { findByPropsLazy } from "@webpack";
+import { findByProps, findByPropsLazy } from "@webpack";
 import {
     ChannelStore,
     DraftType,
@@ -28,8 +28,15 @@ const settings = definePluginSettings({
     fallbackLimitMB: {
         type: OptionType.NUMBER,
         description: "Upload limit to use (MB) if Discord's limit cannot be detected",
-        default: 10,
+        default: 20,
         min: 1,
+        max: 1024
+    },
+    limitOverrideMB: {
+        type: OptionType.NUMBER,
+        description: "Upload limit in MB. 20 = Discord's new free limit; 0 = detect automatically (Nitro/boosted servers)",
+        default: 20,
+        min: 0,
         max: 1024
     },
     maxResolution: {
@@ -253,7 +260,7 @@ function createUuid() {
 
 let fileLimits: any = null;
 let fileLimitsTried = false;
-let limitCache: { channelId: string | undefined; at: number; value: number; } | null = null;
+let limitCache: { channelId: string | undefined; at: number; value: number; signature: string; } | null = null;
 
 function getFileLimits() {
     if (!fileLimitsTried) {
@@ -269,6 +276,9 @@ function getFileLimits() {
 }
 
 function detectLimit(channelId?: string) {
+    const override = Math.max(0, Number(settings.store.limitOverrideMB) || 0);
+    if (override > 0) return override * MB;
+
     const fallback = Math.max(1, settings.store.fallbackLimitMB) * MB;
 
     try {
@@ -303,12 +313,13 @@ function detectLimit(channelId?: string) {
 }
 
 function getLimitBytes(channelId?: string) {
-    if (limitCache && limitCache.channelId === channelId && Date.now() - limitCache.at < 30_000) {
+    const signature = `${settings.store.fallbackLimitMB}:${settings.store.limitOverrideMB}`;
+    if (limitCache && limitCache.channelId === channelId && limitCache.signature === signature && Date.now() - limitCache.at < 30_000) {
         return limitCache.value;
     }
 
     const value = detectLimit(channelId);
-    limitCache = { channelId, at: Date.now(), value };
+    limitCache = { channelId, at: Date.now(), value, signature };
     return value;
 }
 
@@ -319,6 +330,45 @@ function getUploadCount(channelId?: string) {
         return UploadAttachmentStore.getUploadCount(channelId, DraftType.ChannelMessage);
     } catch {
         return -1;
+    }
+}
+
+let uploadActions: any = null;
+
+function getUploadActions() {
+    if (uploadActions) return uploadActions;
+
+    try {
+        uploadActions = findByProps("addFiles", "popFirstFile");
+    } catch (error) {
+        logger.warn("Could not find Discord's upload action creators, using the DOM fallback", error);
+    }
+
+    return uploadActions;
+}
+
+/**
+ * Adds files to Discord's message draft directly through its own action
+ * creator. Unlike synthetic DOM events, this does not depend on the file
+ * input still being mounted when compression finishes.
+ */
+function addFilesToDraft(files: File[], channelId?: string) {
+    if (!channelId) return false;
+
+    try {
+        const actions = getUploadActions();
+        if (!actions?.addFiles) return false;
+
+        actions.addFiles({
+            files,
+            channelId,
+            draftType: DraftType.ChannelMessage
+        });
+
+        return true;
+    } catch (error) {
+        logger.error("Could not add the compressed file to the message draft", error);
+        return false;
     }
 }
 
@@ -872,12 +922,29 @@ function verifyInjection(channelId: string | undefined, before: number, files: F
     }, 600);
 }
 
+/**
+ * Prefer Discord's own upload action. If it is unavailable (or did not add
+ * anything), fall back to re-dispatching the original DOM event.
+ */
+function attachFilesToMessage(
+    files: File[],
+    channelId: string | undefined,
+    before: number,
+    inject: (files: File[]) => void
+) {
+    const addedDirectly = addFilesToDraft(files, channelId);
+    if (addedDirectly && (before < 0 || getUploadCount(channelId) > before)) return;
+
+    inject(files);
+    verifyInjection(channelId, before, files);
+}
+
 async function runCompression(
     files: File[],
     limit: number,
     channelId: string | undefined,
     inject: (files: File[]) => void,
-    onAbort?: () => void
+    resetInput?: () => void
 ) {
     if (busy) {
         showToast({ text: T.busy, variant: "critical" });
@@ -918,8 +985,9 @@ async function runCompression(
         if (cancelRequested) throw new Error("Cancelled");
 
         hideOverlayBeforeAttach();
-        inject(output);
-        verifyInjection(channelId, before, output);
+
+        attachFilesToMessage(output, channelId, before, inject);
+        resetInput?.();
 
         if (settings.store.showSuccessToast && savedFrom > 0) {
             const saved = Math.round((1 - savedTo / savedFrom) * 100);
@@ -932,7 +1000,7 @@ async function runCompression(
         closeOverlaySoon(750);
     } catch (error) {
         if (cancelRequested) {
-            onAbort?.();
+            resetInput?.();
             closeOverlay();
             return;
         }
@@ -941,11 +1009,10 @@ async function runCompression(
         const action = await showErrorOverlay(error);
 
         if (action === "attach") {
-            inject(files);
-            verifyInjection(channelId, before, files);
-        } else {
-            onAbort?.();
+            attachFilesToMessage(files, channelId, before, inject);
         }
+
+        resetInput?.();
     } finally {
         busy = false;
         activeJobId = null;
