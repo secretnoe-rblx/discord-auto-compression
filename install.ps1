@@ -249,7 +249,7 @@ function Ensure-Ffmpeg {
 
 Write-Host ""
 $pluginsRoot = Join-Path $PSScriptRoot "plugins"
-foreach ($pluginFile in @("autoCompression.ts", "autoCompression.native.ts")) {
+foreach ($pluginFile in @("autoCompression.ts", "autoCompression.web.ts", "autoCompression.native.ts")) {
     if (-not (Test-Path (Join-Path $pluginsRoot $pluginFile))) {
         Fail "plugins\$pluginFile was not found next to install.ps1. Extract the whole archive instead of moving files one by one."
     }
@@ -296,9 +296,12 @@ if (Test-Path (Join-Path $InstallDir "package.json")) {
 }
 
 Say "Adding the AutoCompress plugin"
-$pluginDir = Join-Path $InstallDir "src\userplugins\autoCompression.desktop"
+$pluginDir = Join-Path $InstallDir "src\userplugins\autoCompression"
+$legacyPluginDir = Join-Path $InstallDir "src\userplugins\autoCompression.desktop"
+if (Test-Path $legacyPluginDir) { Remove-Item $legacyPluginDir -Recurse -Force }
 New-Item -ItemType Directory -Force $pluginDir | Out-Null
 Copy-Item (Join-Path $pluginsRoot "autoCompression.ts") (Join-Path $pluginDir "index.ts") -Force
+Copy-Item (Join-Path $pluginsRoot "autoCompression.web.ts") (Join-Path $pluginDir "autoCompression.web.ts") -Force
 Copy-Item (Join-Path $pluginsRoot "autoCompression.native.ts") (Join-Path $pluginDir "native.ts") -Force
 Ok "Plugin installed"
 

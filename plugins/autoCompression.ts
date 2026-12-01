@@ -18,6 +18,8 @@ import {
     showToast
 } from "@webpack/common";
 
+import { compressInBrowser, type WebCompressionLabels } from "./autoCompression.web";
+
 const logger = new Logger("AutoCompress");
 const STYLE_ID = "autocompress-style";
 const MB = 1024 * 1024;
@@ -44,7 +46,10 @@ const settings = definePluginSettings({
     maxResolution: {
         type: OptionType.SELECT,
         description: "Maximum resolution of the compressed video",
-        options: [
+        options: IS_WEB ? [
+            { label: "720p", value: 1280 },
+            { label: "1080p", value: 1920, default: true }
+        ] : [
             { label: "720p", value: 1280 },
             { label: "1080p", value: 1920, default: true },
             { label: "1440p", value: 2560 },
@@ -71,10 +76,12 @@ const settings = definePluginSettings({
     },
     maxInputMB: {
         type: OptionType.NUMBER,
-        description: "Do not try to compress videos larger than this (MB)",
-        default: 1024,
+        description: IS_WEB
+            ? "Do not try to compress videos larger than this (MB; browser max 500)"
+            : "Do not try to compress videos larger than this (MB)",
+        default: IS_WEB ? 500 : 1024,
         min: 10,
-        max: 4096
+        max: IS_WEB ? 500 : 4096
     },
     addSuffix: {
         type: OptionType.BOOLEAN,
@@ -88,11 +95,11 @@ const settings = definePluginSettings({
     }
 });
 
-const NATIVE_UNAVAILABLE = "The native AutoCompress helper is not available. Restart Discord or run Install.bat again.";
-const RU = (navigator.language || "").toLowerCase().startsWith("ru");
+const NATIVE_UNAVAILABLE = "The native AutoCompress helper is not available. Restart Discord or run Install.bat again.";const RU = (navigator.language || "").toLowerCase().startsWith("ru");
 
 interface Strings {
     title: string;
+    loading: string;
     preparing: string;
     reading: string;
     analyzing: string;
@@ -120,6 +127,7 @@ interface Strings {
 
 const T: Strings = RU ? {
     title: "Сжатие видео",
+    loading: "Загрузка FFmpeg (первый раз ~31 МБ)…",
     preparing: "Подготовка…",
     reading: "Чтение файла…",
     analyzing: "Анализ видео…",
@@ -145,6 +153,7 @@ const T: Strings = RU ? {
     attachFailed: "Не удалось прикрепить сжатый файл. Попробуй прикрепить видео ещё раз."
 } : {
     title: "Compressing video",
+    loading: "Loading FFmpeg (first time, ~31 MB)…",
     preparing: "Preparing…",
     reading: "Reading file…",
     analyzing: "Analyzing video…",
@@ -216,11 +225,28 @@ interface NativeHelpers {
     debugLog(message: string): Promise<void>;
 }
 
-const Native = VencordNative.pluginHelpers.AutoCompress as unknown as NativeHelpers;
+let nativeHelpers: NativeHelpers | null | undefined;
+
+function getNative(): NativeHelpers | null {
+    if (IS_WEB) return null;
+
+    if (nativeHelpers === undefined) {
+        try {
+            nativeHelpers = (VencordNative.pluginHelpers?.AutoCompress as unknown as NativeHelpers) ?? null;
+        } catch {
+            nativeHelpers = null;
+        }
+    }
+
+    return nativeHelpers;
+}
 
 function debug(message: string) {
+    const native = getNative();
+    if (!native?.debugLog) return;
+
     try {
-        Native.debugLog(message).catch(() => { });
+        native.debugLog(message).catch(() => { });
     } catch { }
 }
 
@@ -619,6 +645,7 @@ let busy = false;
 let injecting = false;
 let cancelRequested = false;
 let activeJobId: string | null = null;
+let activeAbortController: AbortController | null = null;
 
 function ensureOverlay(): OverlayRefs {
     if (overlay) return overlay;
@@ -771,9 +798,12 @@ function requestCancel() {
         overlay.status.textContent = T.cancelling;
     }
 
-    if (activeJobId) {
+    activeAbortController?.abort();
+
+    const native = getNative();
+    if (native && activeJobId) {
         try {
-            Native.cancelJob(activeJobId).catch(() => { });
+            native.cancelJob(activeJobId).catch(() => { });
         } catch { }
     }
 }
@@ -820,14 +850,14 @@ async function showErrorOverlay(error: unknown) {
 /*  Compression                                                        */
 /* ------------------------------------------------------------------ */
 
-async function streamToNative(jobId: string, file: File) {
+async function streamToNative(native: NativeHelpers, jobId: string, file: File) {
     let written = 0;
 
     for (let offset = 0; offset < file.size; offset += CHUNK_BYTES) {
         if (cancelRequested) throw new Error("Cancelled");
 
         const buffer = new Uint8Array(await file.slice(offset, offset + CHUNK_BYTES).arrayBuffer());
-        const ok = await Native.writeChunk(jobId, buffer);
+        const ok = await native.writeChunk(jobId, buffer);
         if (!ok) throw new Error(T.writeFailed);
 
         written += buffer.byteLength;
@@ -835,7 +865,7 @@ async function streamToNative(jobId: string, file: File) {
     }
 }
 
-function startProgressPolling(jobId: string) {
+function startProgressPolling(native: NativeHelpers, jobId: string) {
     let stopped = false;
     let inFlight = false;
 
@@ -844,7 +874,7 @@ function startProgressPolling(jobId: string) {
         inFlight = true;
 
         try {
-            const progress = await Native.getProgress(jobId);
+            const progress = await native.getProgress(jobId);
             if (!progress || stopped) return;
 
             const overall = Math.min(99, 5 + Math.max(0, Math.min(100, progress.percent)) * 0.94);
@@ -871,33 +901,23 @@ function startProgressPolling(jobId: string) {
     };
 }
 
-async function compressOne(file: File, limit: number, index: number, total: number) {
-    if (!VencordNative.pluginHelpers.AutoCompress) throw new Error(NATIVE_UNAVAILABLE);
-
-    const maxInputBytes = Math.max(10, settings.store.maxInputMB) * MB;
-    if (file.size > maxInputBytes) {
-        throw new Error(T.tooLarge(Math.round(settings.store.maxInputMB)));
-    }
-
+async function compressWithNative(native: NativeHelpers, file: File, targetBytes: number, outputName: string) {
     const jobId = createUuid();
     activeJobId = jobId;
-    showProgressOverlay(file, limit, index, total);
-
-    const targetBytes = Math.max(100 * 1024, Math.floor(limit * 0.96));
 
     try {
-        const began = await Native.beginJob(jobId, file.name);
+        const began = await native.beginJob(jobId, file.name);
         if (!began.ok) throw new Error(began.error ?? T.failed);
 
-        await streamToNative(jobId, file);
+        await streamToNative(native, jobId, file);
         if (cancelRequested) throw new Error("Cancelled");
 
         setOverlayProgress(5, T.analyzing);
-        const stopPolling = startProgressPolling(jobId);
+        const stopPolling = startProgressPolling(native, jobId);
         let result: StartResult;
 
         try {
-            result = await Native.startCompression(jobId, {
+            result = await native.startCompression(jobId, {
                 targetBytes,
                 maxLongSide: settings.store.maxResolution,
                 maxFps: settings.store.maxFps,
@@ -919,7 +939,7 @@ async function compressOne(file: File, limit: number, index: number, total: numb
         for (let offset = 0; offset < outputSize; offset += CHUNK_BYTES) {
             if (cancelRequested) throw new Error("Cancelled");
 
-            const chunk = await Native.readOutputChunk(jobId, offset);
+            const chunk = await native.readOutputChunk(jobId, offset);
             if (!chunk?.length) throw new Error(T.failed);
 
             chunks.push(chunk);
@@ -927,15 +947,60 @@ async function compressOne(file: File, limit: number, index: number, total: numb
         }
 
         const blob = new Blob(chunks as BlobPart[], { type: "video/mp4" });
-        return new File([blob], outputNameFor(file.name), {
+        return new File([blob], outputName, {
             type: "video/mp4",
             lastModified: Date.now()
         });
     } finally {
         if (activeJobId === jobId) activeJobId = null;
         try {
-            await Native.cleanupJob(jobId);
+            await native.cleanupJob(jobId);
         } catch { }
+    }
+}
+
+async function compressOne(file: File, limit: number, index: number, total: number) {
+    const native = getNative();
+    if (!IS_WEB && !native) throw new Error(NATIVE_UNAVAILABLE);
+
+    const maxInputMB = Math.min(settings.store.maxInputMB, IS_WEB ? 500 : settings.store.maxInputMB);
+    if (file.size > maxInputMB * MB) {
+        throw new Error(T.tooLarge(Math.round(maxInputMB)));
+    }
+
+    showProgressOverlay(file, limit, index, total);
+
+    const targetBytes = Math.max(100 * 1024, Math.floor(limit * 0.96));
+    const outputName = outputNameFor(file.name);
+    const controller = new AbortController();
+    activeAbortController = controller;
+
+    try {
+        if (IS_WEB) {
+            const labels: WebCompressionLabels = {
+                loading: T.loading,
+                reading: T.reading,
+                analyzing: T.analyzing,
+                compressing: T.compressing,
+                checking: T.checking,
+                retrying: T.retrying
+            };
+
+            return await compressInBrowser(file, {
+                targetBytes,
+                maxLongSide: settings.store.maxResolution,
+                maxFps: settings.store.maxFps,
+                audioKbps: settings.store.audioBitrate,
+                outputName
+            }, labels, (percent, status) => {
+                setOverlayProgress(Math.min(99, percent), status);
+            }, controller.signal);
+        }
+
+        return await compressWithNative(native!, file, targetBytes, outputName);
+    } finally {
+        if (activeAbortController === controller) activeAbortController = null;
+        if (activeJobId) activeJobId = null;
     }
 }
 
@@ -1310,12 +1375,18 @@ export default definePlugin({
         document.addEventListener("keydown", onOverlayKeyDown, true);
         document.addEventListener("keyup", onOverlayKeyUp, true);
 
-        if (!VencordNative.pluginHelpers.AutoCompress) {
+        if (IS_WEB) {
+            logger.info("Using the ffmpeg.wasm browser backend");
+            return;
+        }
+
+        const native = getNative();
+        if (!native) {
             logger.error(NATIVE_UNAVAILABLE);
             return;
         }
 
-        Native.getStatus()
+        native.getStatus()
             .then(status => {
                 if (status.ffmpeg) logger.info(`FFmpeg: ${status.version ?? status.ffmpeg}`);
                 else logger.warn("FFmpeg was not found. Run Install.bat again.");
@@ -1331,9 +1402,13 @@ export default definePlugin({
         document.removeEventListener("keyup", onOverlayKeyUp, true);
 
         cancelRequested = true;
-        if (activeJobId) {
+        activeAbortController?.abort();
+        activeAbortController = null;
+
+        const native = getNative();
+        if (native && activeJobId) {
             try {
-                Native.cancelJob(activeJobId).catch(() => { });
+                native.cancelJob(activeJobId).catch(() => { });
             } catch { }
         }
 
